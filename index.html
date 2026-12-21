@@ -1167,6 +1167,7 @@ else{
 /* ===== 3D-сцена «Голос места»: город-карта, метки, знак VOICY ===== */
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 const VO=window.VO=window.VO||{};
 const root=document.documentElement;
 function boot(){
@@ -1248,16 +1249,36 @@ function boot(){
  function outer(s){s.moveTo(-1,0);s.absarc(0,0,1,Math.PI,-Math.PI/2,true);s.lineTo(...P(13,83.5));s.bezierCurveTo(...P(10,83.5),...P(8.5,82),...P(8.5,79));s.lineTo(-1,0);return s;}
  function ringShape(){const s=outer(new THREE.Shape());const h=new THREE.Path(),r=35*K;h.moveTo(-r,0);h.absarc(0,0,r,Math.PI,-Math.PI/2,true);h.lineTo(...P(16.5,77));h.bezierCurveTo(...P(15.5,77),...P(15,76.5),...P(15,75.5));h.lineTo(-r,0);s.holes.push(h);return s;}
  function pinShape(){const s=new THREE.Shape();const c=P(50,40),r=17.4*K,a=P(37.237,51.827),tip=P(50,65.6);const st=Math.atan2(a[1]-c[1],a[0]-c[0]),en=Math.atan2(a[1]-c[1],-(a[0]-c[0]));s.moveTo(...a);s.absarc(c[0],c[1],r,st,en,true);s.lineTo(...tip);s.lineTo(...a);return s;}
+ /* студийное окружение только для знака: тёмный фон и софтбоксы дают блики и тени на скруглённом профиле */
+ const studioEnv=(()=>{const st=new THREE.Scene();st.background=C('#0A1E4C');
+  const panel=(w,h,pos,col,k)=>{const m=new THREE.Mesh(new THREE.PlaneGeometry(w,h),new THREE.MeshBasicMaterial({color:C(col).multiplyScalar(k),side:THREE.DoubleSide}));m.position.set(...pos);m.lookAt(0,0,0);st.add(m);};
+  panel(7,2.6,[0,5.5,4],'#ffffff',9);   /* верхний софтбокс */
+  panel(2.2,7,[-6,1,2.5],'#ffffff',4.5);  /* левая полоса */
+  panel(2.2,7,[6,.5,1],'#BFE6FF',3.5);    /* правая полоса, голубая */
+  panel(10,10,[0,-7,0],'#13306A',1);      /* пол */
+  panel(6,3,[0,1,-7],'#2B4C8C',1);        /* задник */
+  return pmrem.fromScene(st,.03).texture;})();
+ /* градиент брендбука: голубой до 49%, фиолетовый к 100%; uK гасит рассеянный свет сцены, чтобы цвет не выгорал и была видна светотень */
+ const SIGN_K=MOB?.6:.5, signK={value:SIGN_K};
  function gradMat(){
-  const m=new THREE.MeshPhysicalMaterial({roughness:.26,metalness:.05,clearcoat:1,clearcoatRoughness:.12,envMap:envTex,envMapIntensity:.95});
-  m.onBeforeCompile=sh=>{sh.uniforms.uA={value:C('#50B2E6')};sh.uniforms.uB={value:C('#501579')};
+  const m=new THREE.MeshPhysicalMaterial({roughness:.3,metalness:0,clearcoat:1,clearcoatRoughness:.06,envMap:studioEnv,envMapIntensity:1.15});
+  m.onBeforeCompile=sh=>{sh.uniforms.uA={value:C('#50B2E6')};sh.uniforms.uB={value:C('#501579')};sh.uniforms.uK=signK;
    sh.vertexShader='varying float vGX;\n'+sh.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvGX=position.x;');
-   sh.fragmentShader='uniform vec3 uA;uniform vec3 uB;varying float vGX;\n'+sh.fragmentShader.replace('#include <color_fragment>','#include <color_fragment>\nfloat gt=clamp(((vGX+1.0)*.5-.49)/.51,0.,1.);diffuseColor.rgb=mix(uA,uB,gt);');};
+   sh.fragmentShader='uniform vec3 uA;uniform vec3 uB;uniform float uK;varying float vGX;\n'+sh.fragmentShader.replace('#include <color_fragment>','#include <color_fragment>\nfloat gt=clamp(((vGX+1.0)*.5-.49)/.51,0.,1.);diffuseColor.rgb=mix(uA,uB,gt)*uK;');};
   return m;
  }
- const ext=(d)=>({depth:d,bevelEnabled:true,bevelThickness:.045,bevelSize:.03,bevelSegments:5,curveSegments:64});
+ /* объём: профиль полосы скруглён целиком (фаска = половина ширины, контур не меняется), нормали сглажены */
+ function softExtrude(shape,r,front,depth){
+  let g=new THREE.ExtrudeGeometry(shape,{depth,bevelEnabled:true,bevelThickness:front,bevelSize:r,bevelOffset:-r,bevelSegments:MOB?8:14,curveSegments:MOB?48:80});
+  g.translate(0,0,-depth/2);g.deleteAttribute('normal');g.deleteAttribute('uv');
+  g=mergeVertices(g,1e-5);g.computeVertexNormals();return g;
+ }
+ const BAND=6.5*K;
  const sign=new THREE.Group();
- {const gm=gradMat();const rg=new THREE.ExtrudeGeometry(ringShape(),ext(.22));rg.translate(0,0,-.11);const pg=new THREE.ExtrudeGeometry(pinShape(),ext(.3));pg.translate(0,0,-.11);sign.add(new THREE.Mesh(rg,gm),new THREE.Mesh(pg,gm));}
+ {const gm=gradMat();
+  const rg=softExtrude(ringShape(),BAND*.47,BAND*.5,.05);
+  const pg=softExtrude(pinShape(),.11,.16,.1);pg.translate(0,0,.03);
+  sign.add(new THREE.Mesh(rg,gm),new THREE.Mesh(pg,gm));}
  scene.add(sign);
 
  /* тень и пульс под знаком */
@@ -1414,7 +1435,7 @@ function boot(){
   lerpC(DAY.bg,NIGHT.bg,n,bg); renderer.setClearColor(bg); scene.fog.color.copy(bg);
   lerpC(DAY.ground,NIGHT.ground,n,groundMat.color); lerpC(DAY.block,NIGHT.block,n,blockMat.color); lerpC(DAY.river,NIGHT.river,n,riverMat.color);
   lerpC(DAY.line,NIGHT.line,n,lineMat.color); lineMat.opacity=.1+n*.32;
-  lerpC(DAY.hemiS,NIGHT.hemiS,n,hemi.color); lerpC(DAY.hemiG,NIGHT.hemiG,n,hemi.groundColor); hemi.intensity=1.9-n*.9; sun.intensity=2.1-n*1.35;
+  lerpC(DAY.hemiS,NIGHT.hemiS,n,hemi.color); lerpC(DAY.hemiG,NIGHT.hemiG,n,hemi.groundColor); hemi.intensity=1.9-n*.9; sun.intensity=2.1-n*1.35; signK.value=SIGN_K+n*.35;
   lerpC(DAY.pin,NIGHT.pin,n,pinMat.color); lerpC(DAY.pin,NIGHT.pin,n,stemMat.color); lerpC(DAY.line,NIGHT.line,n,zoneMat.color);
   winMat.opacity=n*.95;
   /* камера + мышь */
